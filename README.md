@@ -83,13 +83,29 @@ variables obligatoires). Le service refuse de démarrer sans `DB_PASSWORD` ni `I
 `RUN_MIGRATIONS=false` dès qu'il y a plusieurs réplicas, avec un job qui lance `alembic upgrade head` ;
 sondes sur `/healthz` (vivant) et `/readyz` (prêt).
 
+### Mémoire du pod (argon2id)
+
+argon2id réserve **64 Mio par hachage** (paramètres par défaut d'argon2-cffi), y compris pour le hachage factice joué
+quand l'e-mail est inconnu : aucun compte n'est nécessaire pour déclencher la charge. Sans borne, 40 connexions
+simultanées (la taille du pool de threads de FastAPI) portent le processus à ~1,8 Go ; avec la limite ci-dessous, les
+requêtes en trop **attendent leur tour** au lieu d'échouer.
+
+`ARGON2_MAX_CONCURRENT` (défaut 2, de 1 à 32) borne le nombre de hachages en parallèle ; à régler sur les CPU du pod (2 à 4).
+
+> **Limite mémoire du pod = `ARGON2_MAX_CONCURRENT` × 64 Mio + ~150 Mo**
+
+| `ARGON2_MAX_CONCURRENT` | Limite mémoire minimale | Pic mesuré sous 40 connexions simultanées |
+|---|---|---|
+| 2 (défaut) | 280 Mio, soit **512 Mio** en pratique | ~240 Mo |
+| 4 | 406 Mio, soit **512 Mio** en pratique | ~370 Mo |
+
+Pour SCRUM-48 : `resources.limits.memory: 512Mi` convient pour 2 à 4 (le repos du processus est de ~140 Mo). Mesures :
+`tests/test_argon2_limit.py` (rafale de 40 connexions, e-mails inconnus). `/healthz` ne passe pas par le pool de
+threads : des connexions en attente ne le font pas expirer.
+
 ## Scan de sécurité
 
-Le workflow `.github/workflows/security.yml` construit l’image de production (`runtime`)
-et la scanne avec Trivy sur chaque Pull Request et sur `main`. Toute vulnérabilité
-`CRITICAL` bloque le job, même sans correctif disponible. L’image reste sur le runner.
-
-En complément, deux contrôles à lancer à la main à chaque changement de dépendances (installer `pip-audit` et `bandit`, hors `requirements.txt`) :
+Deux contrôles, à relancer à chaque changement de dépendances (installer `pip-audit` et `bandit`, hors `requirements.txt`) :
 
 ```bash
 pip-audit -r requirements.txt   # vulnérabilités connues des dépendances

@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import tempfile
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -14,7 +15,6 @@ from pathlib import Path
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -28,19 +28,35 @@ _hasher = PasswordHasher()  # argon2id, paramètres par défaut de la bibliothè
 _DUMMY_HASH = _hasher.hash("mot-de-passe-factice")
 
 
-def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+# argon2id réserve 64 Mio par calcul : sans borne, 40 connexions simultanées (taille du pool de threads de FastAPI)
+# font monter le processus à près de 2 Go. Un sémaphore limite les calculs en parallèle ; les autres attendent.
+@lru_cache
+def _slots() -> threading.BoundedSemaphore:
+    return threading.BoundedSemaphore(get_settings().argon2_max_concurrent)
 
 
-def verify_password(password_hash: str, password: str) -> bool:
+def _verify(password_hash: str, password: str) -> bool:
     try:
         return _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
         return False
 
 
+def hash_password(password: str) -> str:
+    with _slots():
+        return _hasher.hash(password)
+
+
+def verify_password(password_hash: str, password: str) -> bool:
+    with _slots():
+        return _verify(password_hash, password)
+
+
 def verify_dummy(password: str) -> None:
-    verify_password(_DUMMY_HASH, password)
+    # Même coût et même file d'attente que verify_password. Appelle _verify (sans sémaphore) et non
+    # verify_password : le sémaphore n'est pas réentrant, avec ARGON2_MAX_CONCURRENT=1 ce serait un interblocage.
+    with _slots():
+        _verify(_DUMMY_HASH, password)
 
 
 def needs_rehash(password_hash: str) -> bool:

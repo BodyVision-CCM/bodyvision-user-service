@@ -1,0 +1,45 @@
+# SCRUM-42 : lint + tests du service Utilisateurs sur chaque PR et sur main.
+# `make test` est autonome : PostgreSQL jetable dans Docker, aucun secret requis (voir docker-compose.test.yml).
+name: CI Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Sur une PR, un nouveau push rend l'ancien run inutile. Sur main, chaque commit garde son résultat.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Règles de correction uniquement (syntaxe, imports inutilisés, noms indéfinis) : aucun style imposé.
+      - name: Ruff
+        run: pipx run --spec ruff==0.17.6 ruff check --isolated --select E9,F app tests migrations
+
+  tests:
+    name: Tests (make test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Même commande qu'en local : build de l'image de test, PostgreSQL 16 jetable, migrations, pytest.
+      - name: Lancer les tests
+        run: make test
