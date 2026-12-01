@@ -12,9 +12,12 @@ log = logging.getLogger(__name__)
 
 
 @router.get("/healthz", tags=["ops"], operation_id="liveness", summary="Liveness probe", response_model=Liveness)
-def healthz() -> Liveness:
+async def healthz() -> Liveness:
     """Le processus répond. Ne teste volontairement aucune dépendance (sinon Kubernetes le redémarrerait
-    à cause d'une panne de base de données, ce qui n'arrangerait rien)."""
+    à cause d'une panne de base de données, ce qui n'arrangerait rien).
+
+    `async def` exprès : la sonde ne passe pas par le pool de 40 threads, que des connexions en attente d'un hachage
+    argon2 (ARGON2_MAX_CONCURRENT) peuvent saturer. Sinon le kubelet la verrait expirer et redémarrerait le pod."""
     return Liveness(status="ok")
 
 

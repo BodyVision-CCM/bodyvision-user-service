@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # Fenêtre de tolérance au rejeu d'un jeton déjà échangé (réponse perdue, deux appels simultanés), en secondes.
     # 0 = aucune tolérance : tout rejeu est traité comme un vol. (Auth0 : « refresh token reuse interval ».)
     refresh_reuse_interval_seconds: int = Field(30, ge=0, le=300)
+    # Nombre maximal de hachages argon2id en parallèle (inscription, connexion, hachage factice). Chacun réserve
+    # 64 Mio (paramètres par défaut d'argon2-cffi) : au-delà, les requêtes ATTENDENT leur tour. Voir README :
+    # limite mémoire du pod = ARGON2_MAX_CONCURRENT x 64 Mio + ~150 Mo. À dimensionner sur les CPU du pod (2 à 4).
+    argon2_max_concurrent: int = Field(2, ge=1, le=32)
 
     # --- Appels service-à-service (ex. Analytique -> /internal/users/{id}/morphology)
     internal_service_token: SecretStr = Field(min_length=16)
